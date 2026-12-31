@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=KDE HDR Display Correction
+Comment=Measure and calibrate an HDR display on KDE Plasma
+Exec=kde-hdr-display-correction
+Icon=io.github.dikelps.KdeHdrDisplayCorrection
+Type=Application
+Terminal=false
+StartupNotify=true
+Categories=Graphics;
+Keywords=HDR;ICC;Display;Color;Calibration;KWin;

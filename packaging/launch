@@ -1,0 +1,9 @@
+#!/bin/bash
+set -eu
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+export PYTHONPATH=/app/lib/python3.13/site-packages
+root=/app/lib/kde-hdr-display-correction
+if [ "$#" -eq 0 ]; then
+    exec /usr/bin/python3 -B "$root/app.py"
+fi
+exec /usr/bin/python3 -B "$root/workflow.py" "$@"

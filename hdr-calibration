@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -eu
+base="$(dirname "$(readlink -f "$0")")"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+export PATH="$PATH:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin"
+if [ "$#" = 0 ]; then
+    exec "$base/.venv/bin/python" "$base/app.py"
+fi
+exec "$base/.venv/bin/python" "$base/workflow.py" "$@"

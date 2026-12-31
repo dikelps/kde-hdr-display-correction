@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+native/build/
+.ruff_cache/
+*.pyc
+*.egg-info/
+dist/
+*.flatpak

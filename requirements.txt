@@ -1,0 +1,4 @@
+numpy>=2.2,<3
+scipy>=1.15,<2
+pexpect>=4.9,<5
+PySide6-Essentials>=6.8,<7
