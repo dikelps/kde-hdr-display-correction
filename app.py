@@ -218,6 +218,7 @@ class Window(QMainWindow):
     def adjust_page(self, layout):
         layout.addWidget(label(
             "Use the monitor’s own menu to set its preferred bright HDR mode. "
+            "Keep KDE’s brightness slider fixed during HDR measurement. "
             "If RGB controls are available, adjust the white balance toward the center marks."
         ))
         layout.addWidget(label(
@@ -303,6 +304,7 @@ class Window(QMainWindow):
     def done_page(self, layout):
         layout.addWidget(label(
             "KWin will keep using the profile when this window closes. "
+            "Leave KDE’s brightness slider at the level set by the app to keep the calibrated paper white. "
             "Use saved HDR or Return to SDR from the setup screen whenever you need to switch."
         ))
         layout.addStretch()
