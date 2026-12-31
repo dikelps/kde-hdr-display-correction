@@ -40,7 +40,7 @@ cp "$root"/native/protocols/*.xml "$dest/native/protocols/"
 install -Dm755 "$root/packaging/launch" "$build/files/bin/kde-hdr-display-correction"
 install -Dm644 "$root/packaging/$id.desktop" "$build/files/share/applications/$id.desktop"
 install -Dm644 "$root/packaging/$id.metainfo.xml" "$build/files/share/metainfo/$id.metainfo.xml"
-install -Dm644 "$root/icon.svg" "$build/files/share/icons/hicolor/scalable/apps/$id.svg"
+install -Dm644 "$root/icon.png" "$build/files/share/icons/hicolor/128x128/apps/$id.png"
 install -Dm644 "$root/LICENSE" "$build/files/share/licenses/$id/LICENSE"
 python3 "$root/packaging/fetch-wheels.py" "$build/files/wheels"
 
