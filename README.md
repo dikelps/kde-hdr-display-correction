@@ -57,6 +57,8 @@ Run the tests without changing the display using `.venv/bin/python -m unittest -
 
 ## Build the release installer
 
+The build host needs Flatpak and the GdkPixbuf SVG loader for the app icon. On Ubuntu and Debian the loader comes from `librsvg2-common`.
+
 ```sh
 flatpak install --user flathub org.kde.Sdk//6.10 org.kde.Platform//6.10
 bash packaging/build-flatpak.sh
