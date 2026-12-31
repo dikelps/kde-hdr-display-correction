@@ -56,6 +56,15 @@ def connector(name):
     return entries[0]
 
 
+def monitor_name(edid):
+    # EDID base-block monitor name descriptor (0xfc).
+    for offset in range(54, 126, 18):
+        descriptor = edid[offset : offset + 18]
+        if descriptor.startswith(b"\x00\x00\x00\xfc\x00"):
+            return descriptor[5:].decode("ascii", errors="replace").strip("\x00 \r\n")
+    return ""
+
+
 def setup(name, path=CONFIG):
     edid = (connector(name) / "edid").read_bytes()
     fingerprint = hashlib.md5(edid, usedforsecurity=False).hexdigest()
@@ -67,12 +76,11 @@ def setup(name, path=CONFIG):
     )
     if not cfg:
         raise RuntimeError("No saved Plasma settings match the current display")
-    return {
+    state = {
         k: cfg.get(k)
         for k in (
             "connectorName",
             "edidHash",
-            "edidIdentifier",
             "colorPowerTradeoff",
             "hdrIccProfilePath",
             "hdrColorProfileSource",
@@ -84,6 +92,8 @@ def setup(name, path=CONFIG):
             "colorProfileSource",
         )
     }
+    state["displayName"] = monitor_name(edid) or name
+    return state
 
 
 def ddc_bus(name):
@@ -131,7 +141,7 @@ def settings(name, *fields):
     run("kscreen-doctor", *(f"output.{name}.{field}" for field in fields))
 
 
-def snapshot(name, with_ddc):
+def snapshot(name, with_ddc=False):
     o = next((x for x in output_info() if x["name"] == name), None)
     if o is None:
         raise RuntimeError(f"{name} is inactive")
@@ -149,28 +159,23 @@ def assert_display(snapshot):
     return name
 
 
-def confirmed(name, profile=None):
+def confirmed(name, profile):
     out = next((entry for entry in output_info() if entry["name"] == name), None)
     if not out or not out["hdr"] or not out["wcg"]:
         raise RuntimeError("HDR and wide gamut must both be active on " + name)
     cfg = setup(name)
     if cfg["colorPowerTradeoff"] != "PreferAccuracy":
         raise RuntimeError("KWin is not using Prefer accuracy")
-    if profile:
-        if cfg["hdrColorProfileSource"] != "ICC" or cfg["hdrIccProfilePath"] != str(profile):
-            raise RuntimeError("KWin did not select the requested HDR profile")
-    elif cfg["hdrColorProfileSource"] != "EDID":
-        raise RuntimeError("HDR EDID mode did not engage")
+    if cfg["hdrColorProfileSource"] != "ICC" or cfg["hdrIccProfilePath"] != str(profile):
+        raise RuntimeError("KWin did not select the requested HDR profile")
     return cfg
 
 
-def hdr(name, profile=None):
-    args = ["colorPowerTradeoff.preferAccuracy", "wcg.enable", "hdr.enable"]
-    if profile:
-        args += ["hdrIccProfile." + str(profile), "hdrColorProfileSource.ICC"]
-    else:
-        args += ["hdrColorProfileSource.EDID"]
-    settings(name, *args)
+def hdr(name, profile):
+    settings(
+        name, "colorPowerTradeoff.preferAccuracy", "wcg.enable", "hdr.enable",
+        "hdrIccProfile." + str(profile), "hdrColorProfileSource.ICC",
+    )
     for _ in range(10):
         time.sleep(0.43)
         try:
@@ -180,11 +185,11 @@ def hdr(name, profile=None):
     return confirmed(name, profile)
 
 
-def physical_hdr(before, profile, manage=True):
+def physical_hdr(before, profile, manage=False):
     name = assert_display(before)
     if manage:
-        # On S3221QS, changing the backlight *after* the HDR handshake can cap
-        # white at ~155 cd/m². Make both changes in SDR and let HDR start afresh.
+        # Older saved runs with automatic DDC used 100% brightness and contrast.
+        # Restore those values before the HDR handshake.
         settings(name, "hdr.disable", "wcg.disable")
         time.sleep(3.7)
         bus = ddc_bus(name)
@@ -244,11 +249,9 @@ def restore(before, keep_profile=None):
         raise RuntimeError("Check the restored physical brightness and contrast")
 
 
-def reference(name, peak=None):
+def reference(name, peak):
     cfg = setup(name)
-    # Plasma 6.8 uses ICC luminance as maximum reference, SDR brightness for EDID.
-    top = peak if peak else cfg["sdrBrightness"]
-    ref = 5.0 + (top - 5.0) * float(cfg["brightness"])
+    ref = 5.0 + (peak - 5.0) * float(cfg["brightness"])
     if len(output_info()) == 1:
         # Validate against the protocol when the optional host diagnostic is available.
         try:
@@ -259,14 +262,14 @@ def reference(name, peak=None):
                 return ref
             raise
         match = re.search(r"luminances \(cd/m²\): min [0-9.]+ max (\d+) reference (\d+)", info)
-        if not match or (peak and abs(int(match[1]) - peak) > 1) or abs(int(match[2]) - ref) > 1.05:
+        if not match or abs(int(match[1]) - peak) > 1 or abs(int(match[2]) - ref) > 1.05:
             raise RuntimeError(
                 "Unexpected compositor luminance range. Check the profile, brightness and HDR state."
             )
     return ref
 
 
-def watch(before, profile, reference_nits, peak, manage):
+def watch(before, profile, reference_nits, peak, manage=False):
     def check():
         name = assert_display(before)
         check_night_light()
@@ -290,7 +293,7 @@ def scene_level(name, level):
     raise RuntimeError("KDE did not set the expected HDR scene brightness.")
 
 
-def select(before, profile, rendering, manage):
+def select(before, profile, rendering, manage=False):
     name = assert_display(before)
     hdr(name, profile)
     scene_level(name, rendering.slider)

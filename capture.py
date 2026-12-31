@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from icc import pq
-from instrument import CCSS, Meter, Screen, measure
+from engine.radiometry import pq
+from instrument import Meter, Screen
 
 
 def capture(
@@ -13,15 +13,14 @@ def capture(
     dest,
     chart,
     reference,
-    size=480,
-    correction=CCSS,
-    phase="Measure",
-    progress=print,
-    settle=0.33,
+    *,
+    correction,
+    meter_port,
+    meter_backend,
+    phase,
+    progress,
     encoding="pq",
     check=None,
-    meter_port=None,
-    meter_backend=None,
 ):
     dest = Path(dest)
     if dest.exists():
@@ -37,15 +36,17 @@ def capture(
     data = []
     with (
         Meter(correction, meter_port, meter_backend) as meter,
-        Screen(output, encoding, size=size) as s,
+        Screen(output, encoding) as screen,
         dest.open("x") as log,
     ):
-        s.put(signals[0])
+        screen.put(signals[0])
         time.sleep(0.7)
         for i, (x, rgb) in enumerate(zip(chart, signals, strict=True), 1):
             if check and (i == 1 or i % 20 == 0 or i == len(chart)):
                 check()
-            xyz = measure(s, meter, rgb, settle)
+            screen.put(rgb)
+            time.sleep(0.33)
+            xyz = meter.read()
             data.append(xyz)
             print(json.dumps([x.tolist(), xyz.tolist()]), file=log, flush=True)
             progress(phase, i, len(chart), x, xyz)

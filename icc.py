@@ -19,7 +19,7 @@ TABLE_SIZE = 4096
 T = np.linspace(0.0, 1.0, TABLE_SIZE)
 SHAPER = T**0.35
 PROBE_SHAPER = np.sqrt(T)
-NATIVE = np.array([[0.675781, 0.311523], [0.276367, 0.656250], [0.153320, 0.067383]])
+BT2020_XY = (BT2020 / BT2020.sum(axis=0)).T[:, :2]
 
 
 def grid(side):
@@ -45,7 +45,7 @@ def desc(s):
     return b"desc" + bytes(4) + struct.pack(">I", len(b)) + b + bytes(78)
 
 
-def profile_bytes(name, peak, cube, native=NATIVE, drive=DRIVE, shaper=SHAPER):
+def profile_bytes(name, peak, cube, native=BT2020_XY, drive=DRIVE, shaper=SHAPER):
     side = len(cube)
     if cube.shape != (side, side, side, 3) or side < 2 or side > 129:
         raise ValueError("Invalid ICC cube")
@@ -101,7 +101,7 @@ def profile_bytes(name, peak, cube, native=NATIVE, drive=DRIVE, shaper=SHAPER):
     return data
 
 
-def write_profile(path, name, peak, cube, native=NATIVE, shaper=SHAPER):
+def write_profile(path, name, peak, cube, native=BT2020_XY, shaper=SHAPER):
     data = profile_bytes(name, peak, cube, native, shaper=shaper)
     lib = ct.CDLL("liblcms2.so.2")
     lib.cmsOpenProfileFromMem.restype = ct.c_void_p

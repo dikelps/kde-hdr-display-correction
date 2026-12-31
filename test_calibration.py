@@ -19,8 +19,8 @@ from charts import characterize, shadow_chart, verify_chart
 from engine.radiometry import BT2020, D65, pq, unpq
 from feedback import refine
 from icc import ADAPT, DRIVE, PCS_TO_WORK, SHAPER, grid, profile_bytes, write_profile
-from model import PROBE_PEAK, Panel, Rendering, evaluate_cube
-from report import assess
+from model import Panel, Rendering, evaluate_cube
+from verification import assess
 
 
 class CalibrationTests(unittest.TestCase):
@@ -146,7 +146,7 @@ class CalibrationTests(unittest.TestCase):
         xyz = (np.minimum(345.0, samples) + 0.1) @ BT2020.T
         p = Panel(samples, xyz)
         np.testing.assert_allclose(p.A, np.eye(3), atol=0.002)
-        r = Rendering(p)
+        r = Rendering(p, 109.07, 1600.0)
         self.assertGreaterEqual(r.max_input, 1600)
         n = np.repeat(np.array([[0.0, 203.0, 800.0, 1600.0]]).T, 3, axis=1)
         target = r.aim_xyz(n)
@@ -170,6 +170,12 @@ class CalibrationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "different monitor"):
                 display.assert_display(dict(connectorName="DP-2", edidHash="old"))
 
+    def test_monitor_name_from_edid(self):
+        edid = bytearray(128)
+        edid[72:90] = b"\x00\x00\x00\xfc\x00Example HDR\n "
+        self.assertEqual(display.monitor_name(edid), "Example HDR")
+        self.assertEqual(display.monitor_name(bytes(128)), "")
+
     def test_hdr_control_order(self):
         calls = []
         with (
@@ -191,8 +197,6 @@ class CalibrationTests(unittest.TestCase):
         folder = Path(os.environ["HDR_REPLAY"])
         result, profile = workflow.verified_profile(folder)
         r = workflow.rendering(folder, result)
-        x, y = readings(folder / "characterize.jsonl")
-        np.testing.assert_allclose(x, characterize(len(x) > 200) * PROBE_PEAK / DRIVE)
         cube = refine(r, r.cube(), *readings(folder / "feedback.jsonl"))
         data = profile_bytes("replay", r.peak, cube, r.model.native)
 

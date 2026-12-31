@@ -4,7 +4,6 @@ import contextlib
 import os
 import re
 import select
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -17,7 +16,6 @@ import host_integration as host
 ROOT = Path(__file__).resolve().parent
 FLATPAK = "net.displaycal.DisplayCAL"
 DISPLAYCAL_SAMPLES = Path.home() / ".var/app" / FLATPAK / "data/ArgyllCMS"
-CCSS = DISPLAYCAL_SAMPLES / "PFS_Phosphor_Family_31Jan17.ccss"
 PORT_LINE = re.compile(r"^\s*(\d+)\s*=\s*'(.+)'\s*$", re.MULTILINE)
 
 
@@ -68,8 +66,8 @@ def sample_files():
 
 
 class Screen:
-    def __init__(self, output, mode="pq", peak=300, size=480):
-        self.command = [str(ROOT / "native/build/patch"), output, str(size), mode, str(peak)]
+    def __init__(self, output, mode="pq"):
+        self.command = [str(ROOT / "native/build/patch"), output, "480", mode]
 
     def __enter__(self):
         self.p = subprocess.Popen(
@@ -114,20 +112,8 @@ class Screen:
 
 
 class Meter:
-    def __init__(self, correction=None, port=None, backend=None):
-        if backend is None:
-            if not host.IN_FLATPAK and shutil.which("spotread"):
-                backend = "system"
-            else:
-                available, meters = list_meters()
-                if not meters:
-                    if available:
-                        raise RuntimeError("No colorimeter found. Connect it and refresh.")
-                    raise RuntimeError("Install DisplayCAL or a system copy of ArgyllCMS.")
-                backend = meters[0]["backend"]
-        options = ["-e", "-yn"]
-        if port is not None:
-            options.extend(["-c", str(int(port))])
+    def __init__(self, correction, port, backend):
+        options = ["-e", "-yn", "-c", str(port)]
         if correction:
             correction = Path(correction).absolute()
             if not correction.is_file() or correction.suffix.lower() not in (".ccss", ".ccmx"):
@@ -174,9 +160,3 @@ class Meter:
                 self.p.send("q\n")
                 self.p.expect(pexpect.EOF, timeout=2)
         self.p.close(force=True)
-
-
-def measure(screen, meter, rgb, settle=0.35):
-    screen.put(rgb)
-    time.sleep(settle)
-    return meter.read()

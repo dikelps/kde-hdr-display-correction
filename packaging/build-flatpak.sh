@@ -31,7 +31,7 @@ flatpak build-init "$build" "$id" org.kde.Sdk org.kde.Platform "$runtime"
 
 dest="$build/files/lib/kde-hdr-display-correction"
 mkdir -p "$dest/engine" "$dest/native/protocols" "$build/files/bin"
-for name in app capture charts display feedback host_integration icc instrument model report workflow; do
+for name in app capture charts display feedback host_integration icc instrument model verification workflow; do
     cp "$root/$name.py" "$dest/"
 done
 cp "$root"/engine/*.py "$dest/engine/"

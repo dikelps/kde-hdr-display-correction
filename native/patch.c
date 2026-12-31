@@ -89,10 +89,12 @@ static struct wl_buffer *solid(int size,const double rgb[3]){
     return b;
 }
 int main(int argc,char **argv){
-    if(argc!=5) fatal("patch OUTPUT SIZE pq|gamma22|sdr PEAK");
+    if(argc!=4) fatal("patch OUTPUT SIZE pq|sdr");
     wanted=argv[1];
-    int size=atoi(argv[2]),peak=atoi(argv[4]);
-    if(size<64 || size>2048 || peak<40 || peak>10000) fatal("Invalid size or peak");
+    int size=atoi(argv[2]);
+    int sdr=!strcmp(argv[3],"sdr");
+    if(size<64 || size>2048) fatal("Invalid patch size");
+    if(!sdr && strcmp(argv[3],"pq")) fatal("Unknown encoding");
     display=wl_display_connect(NULL);
     if(!display) fatal("Connect to a KDE Wayland session first");
     struct wl_registry *r=wl_display_get_registry(display);
@@ -108,13 +110,11 @@ int main(int argc,char **argv){
     zwlr_layer_surface_v1_set_size(l,size,size);
     zwlr_layer_surface_v1_set_exclusive_zone(l,-1);
     if(idle) zwp_idle_inhibit_manager_v1_create_inhibitor(idle,s);
-    if(strcmp(argv[3],"sdr")){
-        int pq=!strcmp(argv[3],"pq");
-        if(!pq && strcmp(argv[3],"gamma22")) fatal("Unknown encoding");
+    if(!sdr){
         struct wp_image_description_creator_params_v1 *p=wp_color_manager_v1_create_parametric_creator(cm);
         wp_image_description_creator_params_v1_set_primaries_named(p,WP_COLOR_MANAGER_V1_PRIMARIES_BT2020);
-        wp_image_description_creator_params_v1_set_tf_named(p,pq?WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ:WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22);
-        wp_image_description_creator_params_v1_set_luminances(p,0,pq?10000:peak,pq?203:peak);
+        wp_image_description_creator_params_v1_set_tf_named(p,WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ);
+        wp_image_description_creator_params_v1_set_luminances(p,0,10000,203);
         struct wp_image_description_v1 *im=wp_image_description_creator_params_v1_create(p);
         wp_image_description_v1_add_listener(im,&images,NULL);
         wait_for(&ready);

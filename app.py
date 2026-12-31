@@ -102,11 +102,9 @@ class Window(QMainWindow):
         self.failure = None
         self.cancelled = False
         self.close_after_stop = False
-        self.had_equipment = False
         self.stdout = bytearray()
         self.stderr = bytearray()
-        self.suggested_correction = None
-        self.measured_white = 105.0
+        self.measured_white = 0.0
 
         base = QWidget()
         self.setCentralWidget(base)
@@ -159,7 +157,7 @@ class Window(QMainWindow):
         self.display = QComboBox()
         self.meter = QComboBox()
         self.correction = QComboBox()
-        self.display.currentIndexChanged.connect(self.display_changed)
+        self.display.currentIndexChanged.connect(self.update_actions)
         self.meter.currentIndexChanged.connect(self.update_actions)
         self.correction.currentIndexChanged.connect(self.update_actions)
         form.addRow("Display", self.display)
@@ -206,13 +204,11 @@ class Window(QMainWindow):
             "The app will enable HDR on the selected display and check that KWin "
             "can load a measurement profile. The display may blank briefly."
         ))
-        self.hdr_hint = label(
-            "On the Dell S3221QS, set your desired HDR brightness and contrast in the monitor menu "
-            "while it is still in SDR.",
+        layout.addWidget(label(
+            "If HDR locks your monitor’s brightness or contrast controls, "
+            "set them in the monitor’s own menu before enabling HDR.",
             "muted",
-        )
-        self.hdr_hint.hide()
-        layout.addWidget(self.hdr_hint)
+        ))
         layout.addStretch()
 
     def adjust_page(self, layout):
@@ -265,7 +261,6 @@ class Window(QMainWindow):
         self.peak_auto.setChecked(True)
         self.peak = QSpinBox()
         self.peak.setRange(70, 2000)
-        self.peak.setValue(345)
         self.peak.setSuffix(" nits")
         self.peak.setEnabled(False)
         self.peak_auto.toggled.connect(self.peak.setDisabled)
@@ -324,16 +319,6 @@ class Window(QMainWindow):
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
         self.status.setText(message)
-
-    def display_changed(self, *_):
-        chosen = self.display.currentData() or {}
-        old = self.suggested_correction
-        self.suggested_correction = chosen.get("correction")
-        current = self.correction.currentData()
-        if not current or current == old:
-            index = self.correction.findData(self.suggested_correction)
-            self.correction.setCurrentIndex(max(0, index))
-        self.update_actions()
 
     def update_actions(self, *_):
         busy = self.proc is not None
@@ -506,7 +491,8 @@ class Window(QMainWindow):
             combo.blockSignals(True)
             combo.clear()
         for display in message["displays"]:
-            self.display.addItem(f'{display["name"]}  ·  {display["connector"]}', display)
+            connector, name = display["connector"], display["name"]
+            self.display.addItem(f"{name}  ·  {connector}" if name != connector else connector, display)
             if display["connector"] == old_connector:
                 self.display.setCurrentIndex(self.display.count() - 1)
         for meter in message["meters"]:
@@ -526,8 +512,7 @@ class Window(QMainWindow):
                 self.correction.setCurrentIndex(i)
         for combo in (self.display, self.meter, self.correction):
             combo.blockSignals(False)
-        self.display_changed()
-        self.had_equipment = True
+        self.update_actions()
         self.get_tools.setVisible(not message["tools"])
         if not message["tools"]:
             self.tools_hint.setText(
@@ -544,7 +529,6 @@ class Window(QMainWindow):
         step = message["step"]
         if step == "hdr":
             self.sdr_summary.setText(f'SDR white measured at {message["white"]:.1f} nits')
-            self.hdr_hint.setVisible(bool(message.get("dell_preset")))
         elif step == "adjust":
             self.peak_now.setText("Reading white…")
             self.balance_status.setText("Center marks show D65.")

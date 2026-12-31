@@ -22,9 +22,9 @@ from charts import characterize, feedback_chart, shadow_chart, verify_chart
 from engine.radiometry import BT2020, pq
 from feedback import refine
 from icc import DRIVE, PROBE_SHAPER, grid, write_profile
-from instrument import CCSS, Meter, Screen, list_meters, sample_files
+from instrument import Meter, Screen, list_meters, sample_files
 from model import PROBE_PEAK, SIDE, Panel, Rendering
-from report import assess, report
+from verification import assess
 
 SOURCE_PEAK = 1600.0
 DISPLAY_RGB = np.linalg.inv(BT2020)
@@ -64,7 +64,7 @@ def make_folder(name):
     return folder
 
 
-def parameters(folder, render, profile, ccss, managed, desktop, measured):
+def parameters(folder, render, profile, ccss, desktop, measured):
     sdr = read(folder / "sdr.json")
     return dict(
         edid=sdr["edidHash"],
@@ -79,7 +79,7 @@ def parameters(folder, render, profile, ccss, managed, desktop, measured):
         desktop_xy=(desktop[0, :2] / desktop[0].sum()).tolist(),
         slider=render.slider,
         scene_reference=render.reference,
-        ddc=managed,
+        ddc=False,
         meter=str(ccss) if ccss else None,
         knee=float(render.aim.knee_light() + render.aim.floor),
         median=measured["median"],
@@ -112,22 +112,6 @@ def verified_profile(folder):
     return result, profile
 
 
-def desktop_test(folder, before, ccss, size, check, capture_patches=capture):
-    gray = np.repeat(np.array([1.0, 0.5, 0.25, 0.75, 1.0])[:, None], 3, axis=1)
-    return capture_patches(
-        before["connectorName"],
-        folder / "desktop.jsonl",
-        gray,
-        203,
-        size,
-        ccss,
-        "Desktop",
-        progress,
-        encoding="sdr",
-        check=check,
-    )
-
-
 def check_quality(summary, desktop, render):
     white = desktop[[0, -1], 1].mean()
     if abs(white - render.aim.white) > 0.045 * render.aim.white:
@@ -139,25 +123,20 @@ def check_quality(summary, desktop, render):
         or summary["p95"] > 16.0
         or abs(summary["peak_Y"] - render.peak) > 0.07 * render.peak
     ):
-        raise RuntimeError("Measured errors are too high. Check the report and monitor settings.")
+        raise RuntimeError("Measured errors are too high. Check the meter position and monitor settings.")
 
 
-def validate(folder, before, r, ccss, size, check, baseline=None, capture_patches=capture):
-    desktop = desktop_test(folder, before, ccss, size, check, capture_patches)
+def validate(folder, r, check, capture_patches):
+    gray = np.repeat(np.array([1.0, 0.5, 0.25, 0.75, 1.0])[:, None], 3, axis=1)
+    desktop = capture_patches(
+        folder / "desktop.jsonl", gray, 203, phase="Desktop", encoding="sdr", check=check,
+    )
     chart = verify_chart(r.aim.white, r.aim.source_peak)
     actual = capture_patches(
-        before["connectorName"],
-        folder / "verification.jsonl",
-        chart,
-        203,
-        size,
-        ccss,
-        "Verification",
-        progress,
-        check=check,
+        folder / "verification.jsonl", chart, 203, phase="Verification", check=check,
     )
     score = assess(chart, actual, r)
-    report(folder, score, baseline)
+    d.save(folder / "metrics.json", dict(corrected=score))
     check_quality(score, desktop, r)
     return desktop, score
 
@@ -169,6 +148,7 @@ def sdr_config(before, previous):
         ref["connectorName"] = before["connectorName"]
     ref["highDynamicRange"] = False
     ref["wideColorGamut"] = False
+    ref.pop("ddc", None)
     return ref
 
 
@@ -202,7 +182,7 @@ def adjust_white(args, reference, check):
     event("Step", step="adjust")
     signal = float(pq(PROBE_PEAK * 203 / reference))
     with Meter(args.correction, args.meter_port, args.meter_backend) as meter:
-        with Screen(args.output, size=args.size) as screen:
+        with Screen(args.output) as screen:
             screen.put([signal] * 3)
             time.sleep(0.6)
             count = 0
@@ -239,13 +219,9 @@ def equipment():
         if connector.startswith("eDP"):
             continue
         config = d.setup(connector)
-        identifier = config.get("edidIdentifier") or connector
-        dell = identifier.startswith("DEL 53511 ")
-        name = "Dell S3221QS" if dell else " ".join(identifier.split()[:2])
         current = selected(connector)
         displays.append(dict(
-            connector=connector, name=name, hdr=output["hdr"],
-            correction=str(CCSS) if dell and CCSS.is_file() else None,
+            connector=connector, name=config["displayName"], hdr=output["hdr"],
             saved=bool(current and (current / "result.json").is_file()),
         ))
     available, meters = list_meters()
@@ -258,97 +234,54 @@ def equipment():
 
 def calibrate(args, before, folder):
     name = args.output
-    controls = args.ddc
-    if controls and not before["edidIdentifier"].startswith("DEL 53511 "):
-        raise ValueError(
-            "The 100/100 sequence is specific to Dell S3221QS. Use --no-ddc for other monitors."
-        )
     d.check_night_light()
-    previous = selected(name)
-    sdr = sdr_config(before, previous)
-    if not controls:
-        sdr.pop("ddc", None)
-    guided = args.action == "guide"
-    capture_patches = partial(capture, meter_port=args.meter_port, meter_backend=args.meter_backend)
-    corr = args.correction
-    peak = args.peak
+    capture_patches = partial(
+        capture, name, correction=args.correction, meter_port=args.meter_port,
+        meter_backend=args.meter_backend, progress=progress,
+    )
     if before["highDynamicRange"] or before["wideColorGamut"]:
-        if guided or args.white is None:
-            event("Preparing SDR")
-            d.restore(sdr)
-            time.sleep(2)
-    if guided:
-        await_step("sdr")
-        d.assert_display(before)
-        sdr = d.snapshot(name, controls)
-        if sdr["highDynamicRange"] or sdr["wideColorGamut"]:
-            raise RuntimeError("Switch the selected display to SDR before measuring paper white.")
+        event("Preparing SDR")
+        d.restore(sdr_config(before, selected(name)))
+        time.sleep(2)
+    await_step("sdr")
+    d.assert_display(before)
+    sdr = d.snapshot(name)
+    if sdr["highDynamicRange"] or sdr["wideColorGamut"]:
+        raise RuntimeError("Switch the selected display to SDR before measuring paper white.")
     d.save(folder / "sdr.json", sdr)
-    if args.white is None:
-        event("Measuring SDR white")
-        refs = capture_patches(
-            name,
-            folder / "paper.jsonl",
-            np.ones((3, 3)),
-            203,
-            args.size,
-            corr,
-            "SDR white",
-            progress,
-            encoding="sdr",
+    event("Measuring SDR white")
+    refs = capture_patches(
+        folder / "paper.jsonl", np.ones((3, 3)), 203, phase="SDR white", encoding="sdr",
+    )
+    white = float(np.median(refs[:, 1]))
+    if not 30 <= white <= 270:
+        raise RuntimeError(
+            f"SDR white measured {white:.1f} nits. Adjust the monitor to a comfortable "
+            "level between 30 and 270 nits and try again."
         )
-        white = float(np.median(refs[:, 1]))
-        if not 30 <= white <= 270:
-            raise RuntimeError(
-                f"SDR white measured {white:.1f} nits. Adjust the monitor to a comfortable "
-                "level between 30 and 270 nits and try again."
-            )
-        if np.ptp(refs[:, 1]) > 0.025 * white:
-            raise RuntimeError("SDR white changed between readings. Check the meter and display settings.")
-    else:
-        white = args.white
-    if guided:
-        await_step(
-            "hdr", white=white,
-            dell_preset=not controls and before["edidIdentifier"].startswith("DEL 53511 "),
-        )
+    if np.ptp(refs[:, 1]) > 0.025 * white:
+        raise RuntimeError("SDR white changed between readings. Check the meter and display settings.")
+    await_step("hdr", white=white)
     event("Preparing HDR", white=white)
     probe = write_profile(
         folder / "probe.icc", "HDR measurement", PROBE_PEAK, grid(17), shaper=PROBE_SHAPER
     )
-    d.physical_hdr(before, probe, controls)
-    # Use the original desktop level for raw measurement. Absolute source patches
-    # compensate for this value, and the measurement profile is discarded later.
-    if before["highDynamicRange"] and not guided:
-        d.scene_level(name, int(round(sdr["brightness"] * 100)))
+    d.physical_hdr(before, probe)
     ref = d.reference(name, PROBE_PEAK)
-    check = d.watch(before, probe, ref, PROBE_PEAK, controls)
+    check = d.watch(before, probe, ref, PROBE_PEAK)
     check()
-    if guided:
-        observed_peak = adjust_white(args, ref, check)
-        white, peak = read_targets(white, observed_peak)
-        check()
-    raw = characterize(args.dense) * PROBE_PEAK / DRIVE
+    observed_peak = adjust_white(args, ref, check)
+    white, peak = read_targets(white, observed_peak)
+    check()
+    raw = characterize() * PROBE_PEAK / DRIVE
     capture_patches(
-        name,
-        folder / "characterize.jsonl",
-        raw,
-        ref,
-        args.size,
-        corr,
-        "Characterize",
-        progress,
-        check=check,
+        folder / "characterize.jsonl", raw, ref, phase="Characterize", check=check,
     )
     capture_patches(
-        name,
         folder / "shadows.jsonl",
         shadow_chart() * PROBE_PEAK / DRIVE,
         ref,
-        args.size,
-        corr,
-        "Shadow detail",
-        progress,
+        phase="Shadow detail",
         check=check,
     )
     event("Fitting the display")
@@ -356,48 +289,29 @@ def calibrate(args, before, folder):
     if peak is not None:
         model.peak = min(model.peak, peak)
     r = Rendering(model, white, SOURCE_PEAK)
-    if args.compare and not guided:
-        d.hdr(name)
-        time.sleep(2)
-        baseline_ref = d.reference(name)
-        chart = verify_chart(white, SOURCE_PEAK)
-        check = d.watch(before, None, baseline_ref, None, controls)
-        actual = capture_patches(
-            name, folder / "baseline.jsonl", chart, 203, args.size, corr, "EDID", progress, check=check
-        )
-        base = assess(chart, actual, r)
-    else:
-        base = None
     event("Building the 3D LUT", peak=r.peak)
     cube = r.cube()
     first = write_profile(folder / "trial.icc", "HDR feedback", r.peak, cube, model.native)
-    check = d.select(before, first, r, controls)
+    check = d.select(before, first, r)
     fb = feedback_chart(r.aim.source_peak)
     obs = capture_patches(
-        name, folder / "feedback.jsonl", fb, 203, args.size, corr, "Feedback", progress, check=check
+        folder / "feedback.jsonl", fb, 203, phase="Feedback", check=check,
     )
     event("Refining the 3D LUT")
     cube = refine(r, cube, fb, obs)
     label = f"HDR D65 {white:.1f} / {r.peak} nits"
     profile = write_profile(folder / f"{name}-HDR-D65.icc", label, r.peak, cube, model.native)
-    check = d.select(before, profile, r, controls)
-    desktop, score = validate(folder, before, r, corr, args.size, check, base, capture_patches)
-    result = parameters(folder, r, profile, corr, controls, desktop, score)
+    check = d.select(before, profile, r)
+    desktop, score = validate(folder, r, check, capture_patches)
+    result = parameters(folder, r, profile, args.correction, desktop, score)
     result.update(peak_limit=peak, meter_port=args.meter_port, meter_backend=args.meter_backend)
-    if guided:
-        await_step(
-            "review", white=result["desktop"], peak=result["peak_Y"],
-            folder=str(folder),
-        )
-        check()
+    await_step("review", white=result["desktop"], peak=result["peak_Y"], folder=str(folder))
+    check()
     d.save(folder / "result.json", result)
     select_result(name, folder)
 
 
-def existing(args, before, folder):
-    source = Path(args.run).resolve() if args.run else selected(args.output)
-    if not source:
-        raise ValueError("No saved calibration is selected for this monitor.")
+def existing(args, before, source):
     result, profile = verified_profile(source)
     if result["edid"] != before["edidHash"]:
         raise ValueError("Wrong display for this profile")
@@ -412,21 +326,11 @@ def existing(args, before, folder):
         original["connectorName"] = args.output
         d.restore(original)
     else:
-        event("Checking HDR settings" if args.action == "verify" else "Applying calibrated HDR")
+        event("Applying calibrated HDR")
         r = rendering(source, result)
-        managed = result["ddc"]
-        if args.action == "apply":
-            d.physical_hdr(before, profile, managed)
-            d.select(before, profile, r, managed)
-        elif args.action == "verify":
-            check = d.watch(before, profile, r.reference, r.peak, managed)
-            check()
-            d.save(folder / "source.json", dict(folder=str(source)))
-            from_saved_meter = partial(
-                capture, meter_port=args.meter_port or result.get("meter_port"),
-                meter_backend=args.meter_backend or result.get("meter_backend"),
-            )
-            validate(folder, before, r, result["meter"], args.size, check, capture_patches=from_saved_meter)
+        managed = result.get("ddc", False)
+        d.physical_hdr(before, profile, managed)
+        d.select(before, profile, r, managed)
     if args.action in ("apply", "sdr"):
         select_result(args.output, source)
 
@@ -441,28 +345,18 @@ def cancel(*_):
 
 def main():
     a = argparse.ArgumentParser(description="KDE HDR Calibration")
-    a.add_argument("action", choices=["devices", "guide", "calibrate", "apply", "sdr", "verify", "restore", "recover"])
+    a.add_argument("action", choices=["devices", "guide", "apply", "sdr", "restore", "recover"])
     a.add_argument("--output", help="KDE connector name shown by devices")
     a.add_argument("--run", help="Saved calibration directory")
-    a.add_argument("--white", type=float, help="SDR white in cd/m². Default measures current SDR.")
-    a.add_argument("--peak", type=int, help="Cap display peak in cd/m². Default measures available headroom.")
-    a.add_argument("--size", type=int, default=480)
     a.add_argument("--correction", help="Optional CCSS or CCMX meter correction")
     a.add_argument("--meter-port", type=int, help="Colorimeter port shown by devices")
     a.add_argument("--meter-backend", choices=["system", "displaycal"])
-    a.add_argument("--ddc", action="store_true", help="Use the Dell S3221QS brightness and contrast preset")
-    a.add_argument("--no-ddc", dest="ddc", action="store_false")
-    a.add_argument("--dense", action="store_true")
-    a.add_argument("--no-compare", dest="compare", action="store_false")
     args = a.parse_args()
     if args.action == "devices":
         equipment()
         return
     if args.correction == "none":
         args.correction = None
-    validate_targets(args.white, args.peak)
-    if not 160 <= args.size <= 1080:
-        raise ValueError("Patch size must be between 160 and 1,080.")
     if args.meter_port is not None and args.meter_port < 1:
         raise ValueError("Choose a meter port shown by devices.")
     d.DATA.mkdir(parents=True, exist_ok=True)
@@ -489,49 +383,48 @@ def run_operation(args):
         if len(outputs) != 1:
             raise ValueError("Choose the display with --output. Use devices to list connectors.")
         args.output = outputs[0]
-    calibrating = args.action in ("guide", "calibrate")
-    if calibrating:
+    guiding = args.action == "guide"
+    if guiding:
         if args.correction:
             correction = Path(args.correction)
             if not correction.is_file() or correction.suffix.lower() not in (".ccss", ".ccmx"):
                 raise ValueError("Select a readable CCSS or CCMX meter correction.")
-        if args.action == "guide" and (args.meter_port is None or args.meter_backend is None):
+        if args.meter_port is None or args.meter_backend is None:
             raise ValueError("Select a colorimeter before starting the guide.")
-        managed = args.ddc
+        before = d.snapshot(args.output)
+        folder = make_folder(args.output)
+        d.save(folder / "before.json", before)
+        if args.correction:
+            stored = folder / ("meter-correction" + correction.suffix.lower())
+            shutil.copyfile(correction, stored)
+            args.correction = str(stored)
     else:
-        source = Path(args.run) if args.run else selected(args.output)
+        source = Path(args.run).resolve() if args.run else selected(args.output)
         if not source:
             raise ValueError("No calibration for this output yet.")
-        managed = read(source / "result.json")["ddc"]
-    before = d.snapshot(args.output, managed)
-    folder = make_folder(args.output)
-    d.save(folder / "before.json", before)
-    if calibrating and args.correction:
-        stored = folder / ("meter-correction" + correction.suffix.lower())
-        shutil.copyfile(correction, stored)
-        args.correction = str(stored)
-    change = args.action != "verify"
-    event("Starting", folder=str(folder))
-    if change:
-        d.save(pending, before)
+        managed = read(source / "result.json").get("ddc", False)
+        before = d.snapshot(args.output, managed)
+    event("Starting")
+    d.save(pending, before)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, cancel)
     try:
-        if calibrating:
+        if guiding:
             calibrate(args, before, folder)
         else:
-            existing(args, before, folder)
+            existing(args, before, source)
     except BaseException:
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)
-        if change:
-            event("Restoring the previous setup")
-            d.restore(before)
-            pending.unlink()
-        raise
-    if change:
+        event("Restoring the previous setup")
+        d.restore(before)
         pending.unlink()
-    event("Done", folder=str(folder))
+        raise
+    pending.unlink()
+    if guiding:
+        event("Done", folder=str(folder))
+    else:
+        event("Done")
 
 
 if __name__ == "__main__":

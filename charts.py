@@ -14,7 +14,7 @@ def gray(values):
     return np.repeat(np.array(values, dtype=float)[:, None], 3, axis=1)
 
 
-def characterize(dense=False):
+def characterize():
     rows = [
         gray(
             [
@@ -61,7 +61,7 @@ def characterize(dense=False):
     for v in HUES @ P32020.T:
         axes += [v * x for x in [96, 190]]
     rng = np.random.default_rng(742)
-    for i in range(138 if dense else 54):
+    for i in range(54):
         p = rng.uniform(0.035, 1.0, 3) ** 1.6
         if i % 3 == 0:
             p = 1 - 0.36 * p
@@ -74,10 +74,14 @@ def characterize(dense=False):
     return np.maximum(0, np.vstack(rows))
 
 
-def evaluation(peak):
-    # Independent colors and luminances. No raw data are used as predictions.
-    gray_test = gray(
-        [0, 0.55, 1.7, 4, 9, 18, 36, 70, 110, 145, 190, 240, 0.91 * peak, 0.97 * peak, peak]
+def verify_chart(white, source):
+    """PQ source values. A 203-nit input maps to the desired desktop white."""
+    ramp = sorted(
+        set(
+            [0.0, 1.1, 3.8, 9.0, 18.0, 35.0, 68.0, 105.0, 157.0, 203.0]
+            + [float(p) for p in [265, 340, 410, 500, 650, 800, 1000, 1200, 1400] if p < source]
+            + [float(source)]
+        )
     )
     patches = np.array(
         [
@@ -97,25 +101,12 @@ def evaluation(peak):
     )
     colors = np.vstack(
         [
-            HUES * min(0.44 * peak, 110),
-            decode(patches) * min(0.68 * peak, 165),
-            (0.11 + 0.86 * HUES) * 0.77 * peak,
+            HUES * 110,
+            decode(patches) * 165,
+            (0.11 + 0.86 * HUES) * 265.65,
         ]
     )
-    return np.vstack([gray_test, colors @ SRGB2020.T])
-
-
-def verify_chart(white, source=1600):
-    """PQ source values. A 203-nit input maps to the desired desktop white."""
-    ramp = sorted(
-        set(
-            [0.0, 1.1, 3.8, 9.0, 18.0, 35.0, 68.0, 105.0, 157.0, 203.0]
-            + [float(p) for p in [265, 340, 410, 500, 650, 800, 1000, 1200, 1400] if p < source]
-            + [float(source)]
-        )
-    )
-    colors = evaluation(345)[15:] * 203 / white
-    return np.vstack([gray(ramp), colors])
+    return np.vstack([gray(ramp), (colors @ SRGB2020.T) * 203 / white])
 
 
 def feedback_chart(source):

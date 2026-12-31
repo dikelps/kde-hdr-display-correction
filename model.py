@@ -44,7 +44,7 @@ def monotonic_axis(t, q):
 
 
 class Panel:
-    def __init__(self, x, y, limit=None):
+    def __init__(self, x, y):
         validate_raw(x, y)
         self.panel = Primaries(x, y)
         self.black = self.panel.black
@@ -60,10 +60,6 @@ class Panel:
             self.peak -= 5
         if self.peak < 70:
             raise ValueError("Insufficient D65 headroom")
-        if limit:
-            if limit > self.peak or limit < 70:
-                raise ValueError(f"Requested peak exceeds the supported range of 70–{self.peak} nits")
-            self.peak = int(limit)
         self.A = self.fit_matrix(x, q)
         if np.linalg.cond(self.A) > 8:
             raise ValueError("Unstable device inverse")
@@ -129,7 +125,7 @@ def evaluate_cube(cube, rgb, peak):
 class Rendering:
     """Translate between KWin scene-linear BT.2020 and the Mac engine's P3 EDR units."""
 
-    def __init__(self, panel, white=109.07, source=1600.0):
+    def __init__(self, panel, white, source):
         from engine.radiometry import P3, Aim
 
         self.model = panel
